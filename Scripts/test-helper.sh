@@ -1,7 +1,7 @@
 #!/bin/bash
-# End-to-end smoke test of the privileged helper (no sudo needed once the
-# helper is installed): connect with a FortiToken code, run a command through
-# the tunnel, disconnect.
+# End-to-end smoke test of the privileged helper: connect with a FortiToken
+# code, run a command through the tunnel, disconnect. Talks to the helper as
+# root (sudo), since the helper serves only root and the signed app.
 #
 #   Scripts/test-helper.sh creds.txt ["command to run through the tunnel"]
 #
@@ -13,7 +13,7 @@ CMD="${2:-true}"
 OTP="$(osascript -e 'text returned of (display dialog "FortiToken code NOW (6 digits):" default answer "" buttons {"Cancel","OK"} default button "OK")' 2>/dev/null || true)"
 [ -n "$OTP" ] || { echo "cancelled"; exit 1; }
 
-OTP="$OTP" CREDS="$CREDS" CMD="$CMD" python3 - <<'PY'
+sudo OTP="$OTP" CREDS="$CREDS" CMD="$CMD" RUN_AS="$(id -un)" /usr/bin/python3 - <<'PY'
 import json, os, socket, subprocess, sys
 
 SOCK = "/var/run/fortibar-helper.sock"
@@ -55,7 +55,8 @@ try:
     if ok:
         print("status:", call({"cmd": "status"}))
         print("$", os.environ["CMD"])
-        p = subprocess.run(os.environ["CMD"], shell=True, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["sudo", "-u", os.environ["RUN_AS"], "/bin/sh", "-c", os.environ["CMD"]],
+                           capture_output=True, text=True, timeout=60)
         print(p.stdout + p.stderr, "exit =", p.returncode)
 finally:
     if ok:

@@ -13,15 +13,34 @@ public enum HelperProtocol {
     public static let launchDaemonPlist = "/Library/LaunchDaemons/com.fortibar.helper.plist"
     /// Bump when the protocol or helper behaviour changes; the app reinstalls
     /// the helper when the running version differs.
-    public static let version = 2
+    public static let version = 3
 
-    public static let charonCandidates = [
-        "/opt/homebrew/opt/strongswan/libexec/ipsec/charon",
-        "/usr/local/opt/strongswan/libexec/ipsec/charon",
-    ]
+    /// Root-owned copy of Homebrew's strongSwan that `install-helper.sh` builds.
+    /// The helper runs charon as root, so it never starts Homebrew's own files:
+    /// those belong to the user, and any process of that user could swap them.
+    public static let engineDirectory = "/Library/PrivilegedHelperTools/fortibar"
+    public static var engineCharon: String { engineDirectory + "/charon" }
+    public static var engineVersionFile: String { engineDirectory + "/VERSION" }
 
-    public static func locateCharon() -> String? {
-        charonCandidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    /// Designated requirement of the app that installed the helper, recorded by
+    /// `install-helper.sh` (root-owned). Besides root, the helper serves only a
+    /// process that satisfies it and runs with the hardened runtime. For an
+    /// ad-hoc signed app it pins the exact build (cdhash), so a new build needs
+    /// Update helper; for a certificate-signed app it follows that certificate.
+    public static let clientRequirementFile = "/Library/PrivilegedHelperTools/com.fortibar.helper.client"
+
+    public static let homebrewKegs = ["/opt/homebrew/opt/strongswan", "/usr/local/opt/strongswan"]
+
+    /// Version of the strongSwan Homebrew currently has installed, e.g. `6.1.0`
+    /// (the keg the `opt` link points at); nil when it is not installed.
+    public static func homebrewStrongSwanVersion(kegs: [String] = homebrewKegs) -> String? {
+        for keg in kegs {
+            let resolved = URL(fileURLWithPath: keg).resolvingSymlinksInPath()
+            if FileManager.default.isExecutableFile(atPath: resolved.path + "/libexec/ipsec/charon") {
+                return resolved.lastPathComponent
+            }
+        }
+        return nil
     }
 }
 
@@ -96,10 +115,12 @@ public struct HelperResponse: Codable, Sendable {
     // ping only
     public var version: Int?
     public var charonFound: Bool?
+    /// strongSwan version of the helper's engine copy.
+    public var engineVersion: String?
 
     public init(ok: Bool = true, error: String? = nil, state: String = "disconnected", vip: String? = nil,
                 message: String? = nil, warnings: [String]? = nil, log: [String]? = nil,
-                version: Int? = nil, charonFound: Bool? = nil) {
+                version: Int? = nil, charonFound: Bool? = nil, engineVersion: String? = nil) {
         self.ok = ok
         self.error = error
         self.state = state
@@ -109,6 +130,7 @@ public struct HelperResponse: Codable, Sendable {
         self.log = log
         self.version = version
         self.charonFound = charonFound
+        self.engineVersion = engineVersion
     }
 }
 
@@ -221,8 +243,20 @@ public enum ViciConfig {
     public static let pskID = connectionName + "-psk"
     public static let xauthID = connectionName + "-xauth"
 
+    /// Plugins charon loads: strongSwan's default list without `stroke` (reads
+    /// ipsec.conf/ipsec.secrets from Homebrew's user-writable etc/), `updown`
+    /// (runs a script), `pkcs11` (loads modules) and `curl`. Keep the skipped
+    /// ones in sync with SKIP_PLUGINS in install-helper.sh.
+    public static let plugins = [
+        "nonce", "x509", "revocation", "constraints", "pubkey", "pkcs1", "pgp", "sshkey", "pem",
+        "openssl", "pkcs8", "curve25519", "kdf", "kernel-pfkey", "kernel-pfroute", "socket-default",
+        "vici", "eap-identity", "eap-md5", "eap-gtc", "eap-mschapv2", "eap-peap", "xauth-generic",
+        "osx-attr", "unity", "counters",
+    ]
+
     public static let strongswanConf = """
     charon {
+        load = \(plugins.joined(separator: " "))
         install_routes = no
         install_virtual_ip = yes
         filelog {
@@ -241,6 +275,9 @@ public enum ViciConfig {
         plugins {
             vici {
                 socket = unix://%SOCKET%
+            }
+            openssl {
+                load_legacy = no
             }
         }
     }

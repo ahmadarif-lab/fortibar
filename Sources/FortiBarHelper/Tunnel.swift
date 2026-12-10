@@ -22,10 +22,11 @@ extension Helper {
         var controlLog: [String] = []
         var warnings: [String] = []
         do {
-            guard let charonPath = HelperProtocol.locateCharon() else {
-                throw HelperError("strongSwan is not installed. Run: brew install strongswan")
+            if let problem = Engine.verify() {
+                log("engine not usable: \(problem)")
+                throw HelperError("The VPN engine is not set up. Run brew install strongswan, then Settings → System → Update helper.")
             }
-            try startCharon(path: charonPath)
+            try startCharon(path: HelperProtocol.engineCharon)
             let vici = try ViciClient(path: viciSocket, timeout: 15)
 
             let stats = try vici.request("stats")
@@ -140,7 +141,16 @@ extension Helper {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
-        process.environment = ["STRONGSWAN_CONF": confPath, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"]
+        // OpenSSL would otherwise read its config (which can load modules) and
+        // providers from Homebrew's user-writable prefix.
+        let engine = HelperProtocol.engineDirectory
+        process.environment = [
+            "STRONGSWAN_CONF": confPath,
+            "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+            "OPENSSL_CONF": engine + "/openssl.cnf",
+            "OPENSSL_MODULES": engine + "/ossl-modules",
+            "OPENSSL_ENGINES": engine + "/ossl-modules",
+        ]
         process.standardInput = FileHandle.nullDevice
         let errorHandle = FileHandle(forWritingAtPath: charonStderr)
         process.standardOutput = errorHandle

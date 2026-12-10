@@ -139,7 +139,18 @@ FortiToken code.
 The helper is deliberately narrow:
 
 - Its socket (`/var/run/fortibar-helper.sock`) is mode `0600`, owned by the user who installed it, and
-  every connection is checked with `getpeereid`.
+  every connection is checked with `getpeereid`. Beyond root, it serves only the FortiBar app it was
+  installed from: installing records that app's designated requirement in a root-owned file, and every
+  caller must satisfy it and run with the hardened runtime (so no code can be injected into it).
+  Another program running as you is refused. For the ad-hoc signed build that requirement is the exact
+  build (its cdhash), so after updating FortiBar click **Update helper** once.
+- It never runs strongSwan from Homebrew: those files belong to your user, so any program running as
+  you could swap them and have root execute it. Installing the helper builds a root-owned copy of
+  charon, its libraries, plugins and OpenSSL in `/Library/PrivilegedHelperTools/fortibar` with every
+  load path pointing inside it, and the helper checks that copy is root-owned and writable by no one
+  else before each start. charon loads only the plugins it needs (no `stroke`, `updown`, `pkcs11` or
+  `curl`) and OpenSSL ignores Homebrew's config. After `brew upgrade strongswan`, FortiBar offers
+  **Update helper** to rebuild the copy.
 - It understands four requests — `ping`, `status`, `connect`, `disconnect` — and validates every
   parameter (gateway, username, proposals, subnets, code format). It never runs a shell or any
   command supplied by the caller; the tools it calls (`charon`, `route`) use fixed paths and argument
@@ -149,8 +160,8 @@ The helper is deliberately narrow:
   the daemon as soon as the handshake finishes.
 - Crash recovery state (`/var/run/fortibar/state.json`, root only) holds routes and a PID, no secrets.
 
-The helper trusts the logged-in user — the same level of trust as that user's keychain. Anyone who can
-already run code as you can ask it to connect or disconnect, but not make it run arbitrary commands.
+The helper trusts the FortiBar build it was installed from. If that build is signed with a
+certificate rather than ad-hoc, it trusts anything signed with that certificate.
 
 **Why strongSwan and not FortiClient's engine?** FortiBar talks to the gateway itself, so FortiClient
 doesn't need to be installed at all. The Homebrew strongSwan build includes IKEv1, XAUTH and the macOS
@@ -175,7 +186,8 @@ sudo /Applications/FortiBar.app/Contents/Resources/install-helper.sh uninstall
 | Message | What to do |
 | --- | --- |
 | *The helper is not installed* / *needs an update* | Settings → System → Install (or Update) helper. |
-| *strongSwan is not installed* | `brew install strongswan`, then reopen Settings. |
+| *The VPN engine is not set up* | `brew install strongswan`, then Settings → System → Update helper. |
+| *This FortiBar build is not the one the helper was installed for* | Settings → System → Update helper (expected once after every update of an ad-hoc signed build). |
 | *Authentication failed or timed out* | Check the password, and use a fresh FortiToken code — a code works once, and repeated failures can lock the account on the gateway. |
 | *The gateway did not respond* | Check the gateway address and that UDP 500/4500 is reachable from your network. |
 | *Another strongSwan daemon (charon) is already running* | Stop the other IPsec daemon first; FortiBar runs its own. |
@@ -197,9 +209,13 @@ swift test                       # VICI codec and input validation tests
 ```
 
 A stable signing identity matters: ad-hoc signatures change on every build, which makes macOS ask
-again before letting the app read its keychain items.
+again before letting the app read its keychain items, and the helper (which serves only the build it
+was installed from) needs **Update helper** after each new ad-hoc build. `run_dev.sh` signs the debug
+binary with the hardened runtime as well.
 
-To exercise the helper without the UI (installs it with `sudo`, which accepts Touch ID if enabled):
+To exercise the helper without the UI (installs it with `sudo`, which accepts Touch ID if enabled;
+`test-helper.sh` talks to it as root, and an unsigned `.build` helper serves only root, so reinstall
+from the app afterwards):
 
 ```sh
 sudo Scripts/install-helper.sh install "$PWD/.build/release/FortiBarHelper" "$(id -u)"

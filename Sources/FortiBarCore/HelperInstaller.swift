@@ -32,7 +32,15 @@ public enum HelperInstaller {
         guard let helper = bundledHelper() else {
             throw VPNError(message: "The helper binary was not found inside the app.")
         }
-        try runElevated(["install", helper.path, String(getuid())])
+        try runElevated(["install", helper.path, String(getuid()), clientPath()])
+    }
+
+    /// What the helper will trust: this app bundle, or the bare executable
+    /// when running from a build folder (`run_dev.sh`).
+    static func clientPath() -> String {
+        let bundle = Bundle.main.bundleURL
+        if bundle.pathExtension == "app" { return bundle.path }
+        return Bundle.main.executableURL?.path ?? bundle.path
     }
 
     public static func uninstall() throws {

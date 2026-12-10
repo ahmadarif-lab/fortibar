@@ -198,3 +198,46 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertThrowsError(try UpdateChecker.parse(Data(badTag.utf8)))
     }
 }
+
+final class EngineTests: XCTestCase {
+
+    func testCharonSkipsPluginsThatReachUserWritablePaths() {
+        for skipped in ["stroke", "updown", "pkcs11", "curl"] {
+            XCTAssertFalse(ViciConfig.plugins.contains(skipped), skipped)
+        }
+        for required in ["xauth-generic", "kernel-pfkey", "kernel-pfroute", "vici", "openssl"] {
+            XCTAssertTrue(ViciConfig.plugins.contains(required), required)
+        }
+        XCTAssertTrue(ViciConfig.strongswanConf.contains("load = nonce x509"))
+        XCTAssertTrue(ViciConfig.strongswanConf.contains("load_legacy = no"))
+    }
+
+    func testEnginePathFitsCompiledPluginDirectory() {
+        // install-helper.sh patches the plugin path in place; it must not grow.
+        let plugins = HelperProtocol.engineDirectory + "/plugins"
+        XCTAssertLessThanOrEqual(plugins.count, "/usr/local/Cellar/strongswan/6.0/lib/ipsec/plugins".count)
+        XCTAssertFalse(HelperProtocol.engineCharon.hasPrefix("/opt/homebrew"))
+    }
+
+    func testHomebrewStrongSwanVersionFollowsOptLink() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keg = root.appendingPathComponent("Cellar/strongswan/6.1.0")
+        let charon = keg.appendingPathComponent("libexec/ipsec/charon")
+        try FileManager.default.createDirectory(at: charon.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: charon.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+        let opt = root.appendingPathComponent("opt-strongswan")
+        try FileManager.default.createSymbolicLink(at: opt, withDestinationURL: keg)
+        XCTAssertEqual(HelperProtocol.homebrewStrongSwanVersion(kegs: [opt.path]), "6.1.0")
+        XCTAssertNil(HelperProtocol.homebrewStrongSwanVersion(kegs: [root.appendingPathComponent("none").path]))
+    }
+
+    func testOnlyReadyAndStaleEngineCanConnect() {
+        XCTAssertTrue(HelperStatus.ready.isUsable)
+        XCTAssertTrue(HelperStatus.staleEngine.isUsable)
+        for status in [HelperStatus.notInstalled, .outdated, .missingStrongSwan, .rejected] {
+            XCTAssertFalse(status.isUsable)
+            XCTAssertNotNil(status.message)
+        }
+    }
+}

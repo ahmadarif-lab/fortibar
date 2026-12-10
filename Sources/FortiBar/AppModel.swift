@@ -102,7 +102,7 @@ final class AppModel: ObservableObject {
 
     var canConnect: Bool {
         guard !busy, let selected = selectedProfile else { return false }
-        return helperStatus == .ready && completeIDs.contains(selected.id) && !selectedIsActive
+        return helperStatus.isUsable && completeIDs.contains(selected.id) && !selectedIsActive
     }
 
     var canDisconnect: Bool { !busy && isConnected }

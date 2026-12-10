@@ -165,14 +165,15 @@ struct ProfileEditorView: View {
                 .font(.caption).foregroundStyle(.secondary)
 
             HStack {
-                Label(helperTitle, systemImage: model.helperStatus == .ready ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                Label(helperTitle, systemImage: model.helperStatus.isUsable ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
                     .font(.callout)
-                    .foregroundStyle(model.helperStatus == .ready ? Theme.connected : Theme.connecting)
+                    .foregroundStyle(model.helperStatus.isUsable ? Theme.connected : Theme.connecting)
                 Spacer()
                 if model.helperBusy { ProgressView().controlSize(.small) }
-                Button(model.helperStatus == .outdated ? "Update helper" : "Install helper") { model.installHelper() }
+                Button(model.helperStatus == .notInstalled ? "Install helper" : "Update helper") { model.installHelper() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.helperBusy || model.helperStatus == .ready || model.helperStatus == .missingStrongSwan)
+                    .disabled(model.helperBusy || model.helperStatus == .ready
+                        || (model.helperStatus == .staleEngine && model.isConnected))
                 Button("Remove helper", role: .destructive) { model.uninstallHelper() }
                     .disabled(model.helperBusy || model.helperStatus == .notInstalled || model.isConnected)
             }
@@ -183,9 +184,9 @@ struct ProfileEditorView: View {
             if let text = model.helperMessage {
                 Text(text).font(.callout).foregroundStyle(.secondary)
             }
-            if model.helperStatus == .missingStrongSwan {
-                Text("strongSwan is required: run  brew install strongswan  in Terminal, then reopen this window.")
-                    .font(.callout).foregroundStyle(Theme.connecting)
+            if model.helperStatus == .missingStrongSwan || model.helperStatus == .staleEngine
+                || model.helperStatus == .rejected, let text = model.helperStatus.message {
+                Text(text).font(.callout).foregroundStyle(Theme.connecting)
             }
         }
     }
@@ -195,7 +196,9 @@ struct ProfileEditorView: View {
         case .ready: return "Helper running"
         case .notInstalled: return "Helper not installed"
         case .outdated: return "Helper needs an update"
-        case .missingStrongSwan: return "Helper running, strongSwan missing"
+        case .missingStrongSwan: return "Helper running, VPN engine missing"
+        case .rejected: return "Helper needs an update for this build"
+        case .staleEngine: return "Helper running, strongSwan update available"
         }
     }
 

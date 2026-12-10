@@ -24,8 +24,12 @@ cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # Override with CODESIGN_IDENTITY="-" for ad-hoc.
 IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -1)}"
 IDENTITY="${IDENTITY:--}"
+# Hardened runtime on both: the helper only serves a client that runs with it,
+# since it blocks injecting code into the app (DYLD variables, debugger). The
+# helper trusts the app's designated requirement, recorded when it is installed:
+# ad-hoc pins this exact build, a certificate follows that certificate.
 echo "==> codesign ($IDENTITY)"
-codesign --force --sign "$IDENTITY" "$APP/Contents/Resources/FortiBarHelper"
-codesign --force --sign "$IDENTITY" "$APP"
+codesign --force --options runtime --sign "$IDENTITY" "$APP/Contents/Resources/FortiBarHelper"
+codesign --force --options runtime --sign "$IDENTITY" "$APP"
 
 echo "==> done: $APP"

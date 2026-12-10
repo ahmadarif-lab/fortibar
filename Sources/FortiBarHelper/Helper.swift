@@ -46,7 +46,8 @@ final class Helper: @unchecked Sendable {
     // MARK: - Lifecycle
 
     func run() {
-        log("FortiBarHelper \(HelperProtocol.version) starting for uid \(allowedUID)")
+        log("FortiBarHelper \(HelperProtocol.version) starting for uid \(allowedUID), client \(ClientTrust.installed?.text ?? "none on record (root only)")")
+        if let problem = Engine.verify() { log("engine not usable: \(problem)") }
         recoverStaleState()
         installSignalHandlers()
         startMonitor()
@@ -110,6 +111,11 @@ final class Helper: @unchecked Sendable {
         var uid: uid_t = 0, gid: gid_t = 0
         guard getpeereid(client, &uid, &gid) == 0, uid == allowedUID || uid == 0 else { return }
         UnixSocket.setTimeout(client, 120)
+        if uid != 0, let reason = ClientTrust.rejection(for: client) {
+            log("rejected client (uid \(uid)): \(reason)")
+            reply(client, HelperResponse(ok: false, error: reason, state: phase.rawValue))
+            return
+        }
         guard let line = UnixSocket.readLine(client),
               let request = try? JSONDecoder().decode(HelperRequest.self, from: Data(line))
         else {
@@ -128,7 +134,7 @@ final class Helper: @unchecked Sendable {
         switch request.cmd {
         case .ping:
             return HelperResponse(state: phase.rawValue, vip: vip, version: HelperProtocol.version,
-                                  charonFound: HelperProtocol.locateCharon() != nil)
+                                  charonFound: Engine.verify() == nil, engineVersion: Engine.version)
         case .status:
             return HelperResponse(state: phase.rawValue, vip: vip)
         case .connect:
